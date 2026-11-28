@@ -1,11 +1,20 @@
 package com.getgua.client
 
 import android.content.Context
+import android.content.Intent
 import android.os.SystemClock
 import android.util.Base64
+import com.getgua.virtscreen.ScreensConfig
+import com.getgua.virtscreen.ScreensService
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 
 /**
  * Routing endpoint HTTP. Cerminan phone_server v3 (endpoint, bentuk
@@ -21,7 +30,7 @@ import java.io.File
 class Router(private val context: Context) {
 
     companion object {
-        const val APP_VERSION = "1.0.2"
+        const val APP_VERSION = "1.1.0"
         const val REC_FILE = "/sdcard/phone_rec.mp4"
     }
 
@@ -67,6 +76,7 @@ class Router(private val context: Context) {
             "/trace" -> trace()
             "/logcat" -> logcat(req)
             "/ui" -> ui()
+            "/virt/power" -> virtPowerGet()
             else -> jsonErr(404, "not found")
         }
     }
@@ -296,6 +306,7 @@ class Router(private val context: Context) {
             "/wait" -> action("wait") {
                 Automation.wait(body.optDouble("seconds", 1.0))
             }
+            "/virt/power" -> virtPowerPost(body)
             else -> jsonErr(404, "not found")
         }
     }
@@ -369,6 +380,101 @@ class Router(private val context: Context) {
         AppLog.log("record_stop", "size=$size")
         val obj = JSONObject().put("ok", true).put("file", REC_FILE)
         if (size != null) obj.put("size_bytes", size) else obj.put("size_bytes", JSONObject.NULL)
+        return jsonOk(obj)
+    }
+
+    // ------------------------------------------------------------------
+    // /virt/power — saklar ON/OFF 8 layar virtual (gabungan v1.1.0)
+    //
+    // Control plane (:8789, selalu ON) vs data plane (:8781–:8788, hidup
+    // hanya saat layarnya ON). POST mengirim broadcast (manifest-registered)
+    // yang membangunkan ScreensService bila mati, lalu memverifikasi
+    // keadaan port target — jadi responsnya terkonfirmasi, bukan
+    // fire-and-forget. GET mem-probe /health ke-8 port secara paralel.
+    // Semua endpoint tetap wajib header X-Token (handle() di atas).
+    // ------------------------------------------------------------------
+
+    /** Probe satu port layar: true bila /health menjawab 200. */
+    private fun probeScreen(port: Int, timeoutMs: Int = 700): Boolean {
+        return try {
+            val conn = URL("http://127.0.0.1:$port/health").openConnection() as HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.connectTimeout = timeoutMs
+            conn.readTimeout = timeoutMs
+            conn.connect()
+            val ok = conn.responseCode == 200
+            try {
+                conn.inputStream.close()
+            } catch (_: Exception) {
+            }
+            conn.disconnect()
+            ok
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun virtPowerGet(): HttpServer.Response {
+        val pool = Executors.newFixedThreadPool(ScreensConfig.SCREEN_COUNT)
+        return try {
+            val futures: List<Future<Boolean>> = ScreensConfig.SCREENS.map { def ->
+                pool.submit(Callable { probeScreen(def.port) })
+            }
+            val arr = JSONArray()
+            for ((i, def) in ScreensConfig.SCREENS.withIndex()) {
+                val on = try {
+                    futures[i].get(2, TimeUnit.SECONDS)
+                } catch (_: Exception) {
+                    false
+                }
+                arr.put(
+                    JSONObject()
+                        .put("screen", def.id)
+                        .put("port", def.port)
+                        .put("display", def.displayName)
+                        .put("on", on),
+                )
+            }
+            jsonOk(JSONObject().put("ok", true).put("screens", arr))
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    private fun virtPowerPost(body: JSONObject): HttpServer.Response {
+        val screen = body.optInt("screen", -1)
+        val on = body.optBoolean("on", false)
+        val def = ScreensConfig.defFor(screen)
+        if (def == null) {
+            return jsonErr(400, "screen must be 1..8")
+        }
+        val intent = Intent(ScreensService.ACTION_POWER)
+            .setPackage(ScreensConfig.PACKAGE_NAME)
+            .putExtra(ScreensService.EXTRA_SCREEN, screen)
+            .putExtra(ScreensService.EXTRA_ON, on)
+        context.sendBroadcast(intent)
+        // Verifikasi: tunggu sampai port target mencerminkan keadaan yang diminta.
+        val deadline = SystemClock.uptimeMillis() + 8000
+        var verified = false
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (probeScreen(def.port, 500) == on) {
+                verified = true
+                break
+            }
+            try {
+                Thread.sleep(250)
+            } catch (_: InterruptedException) {
+                break
+            }
+        }
+        AppLog.log("virt_power", "screen=$screen on=$on verified=$verified")
+        val obj = JSONObject()
+            .put("ok", verified)
+            .put("screen", screen)
+            .put("port", def.port)
+            .put("on", on)
+            .put("verified", verified)
+        if (!verified) obj.put("error", "timeout_menunggu_layar")
         return jsonOk(obj)
     }
 
