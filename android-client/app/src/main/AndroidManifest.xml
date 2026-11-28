@@ -12,6 +12,13 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Minta pengecualian battery optimization (aksi Pak, sekali saja). -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Gabungan v1.1.0 (28 Nov 2026): 8 layar virtual. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- INJECT_EVENTS: sentuhan di layar virtual (perlu priv-app + whitelist
+         lewat modul Magisk — tanpa ini MotionEvent di VirtualDisplay dibuang). -->
+    <uses-permission android:name="android.permission.INJECT_EVENTS" />
 
     <application
         android:label="getgua client"
@@ -38,11 +45,36 @@
                 android:value="Remote control server for the owner's automation agent: token-authenticated HTTP control over Tailscale." />
         </service>
 
+        <!-- 8 layar virtual (gabungan v1.1.0): satu service, 8 display +
+             8 server HTTP :8781–:8788. ON/OFF per layar lewat broadcast
+             com.getgua.screens8.POWER (dari Router :8789) atau root. -->
+        <service
+            android:name="com.getgua.virtscreen.ScreensService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <receiver
+            android:name="com.getgua.virtscreen.StartReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.getgua.screens8.START_SERVICE" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name="com.getgua.virtscreen.PowerReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.getgua.screens8.POWER" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".BootReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 
