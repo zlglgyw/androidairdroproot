@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ikon Getgua virtual v2.0.0: huruf G dari 8 ubin layar bercahaya
+     (cyan -> violet), mengikuti logo yang dibuat 28 Nov 2026. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#00E5FF"
+        android:pathData="M18,24 a4,4 0 0 1 4,-4 h14 a4,4 0 0 1 4,4 v4 a4,4 0 0 1 -4,4 h-14 a4,4 0 0 1 -4,-4 v-4 a4,4 0 0 1 4,-4 z" />
+    <path
+        android:fillColor="#00B8FF"
+        android:pathData="M42,24 a4,4 0 0 1 4,-4 h14 a4,4 0 0 1 4,4 v4 a4,4 0 0 1 -4,4 h-14 a4,4 0 0 1 -4,-4 v-4 a4,4 0 0 1 4,-4 z" />
+    <path
+        android:fillColor="#3D7BFF"
+        android:pathData="M66,24 a4,4 0 0 1 4,-4 h14 a4,4 0 0 1 4,4 v4 a4,4 0 0 1 -4,4 h-14 a4,4 0 0 1 -4,-4 v-4 a4,4 0 0 1 4,-4 z" />
+    <path
+        android:fillColor="#5B5BFF"
+        android:pathData="M76,38 a4,4 0 0 1 4,-4 h4 a4,4 0 0 1 4,4 v4 a4,4 0 0 1 -4,4 h-4 a4,4 0 0 1 -4,-4 v-4 a4,4 0 0 1 4,-4 z" />
+    <path
+        android:fillColor="#8B3DFF"
+        android:pathData="M42,54 a4,4 0 0 1 4,-4 h14 a4,4 0 0 1 4,4 v4 a4,4 0 0 1 -4,4 h-14 a4,4 0 0 1 -4,-4 v-4 a4,4 0 0 1 4,-4 z" />
+    <path
+        android:fillColor="#7B4DFF"
+        android:pathData="M66,54 a4,4 0 0 1 4,-4 h4 a4,4 0 0 1 4,4 v6 a4,4 0 0 1 -4,4 h-4 a4,4 0 0 1 -4,-4 v-6 a4,4 0 0 1 4,-4 z" />
+    <path
+        android:fillColor="#A03DFF"
+        android:pathData="M18,70 a4,4 0 0 1 4,-4 h14 a4,4 0 0 1 4,4 v4 a4,4 0 0 1 -4,4 h-14 a4,4 0 0 1 -4,-4 v-4 a4,4 0 0 1 4,-4 z" />
+    <path
+        android:fillColor="#D13DFF"
+        android:pathData="M66,70 a4,4 0 0 1 4,-4 h14 a4,4 0 0 1 4,4 v4 a4,4 0 0 1 -4,4 h-14 a4,4 0 0 1 -4,-4 v-4 a4,4 0 0 1 4,-4 z" />
+</vector>
