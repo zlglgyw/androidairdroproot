@@ -22,7 +22,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="Server kendali HP — port 8766 (Tailscale, token-auth)" />
+            android:text="Server kendali HP — port 8789 (Tailscale, token-auth) + 8 layar virtual :8781–:8788" />
 
         <TextView
             android:id="@+id/tvService"
@@ -54,6 +54,13 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Baterai: …" />
+
+        <TextView
+            android:id="@+id/tvScreens"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Layar virtual: …" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -117,7 +124,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="Langkah sekali saja sesudah install: (1) tekan Mulai service, izinkan root saat diminta; (2) aktifkan getgua client di Aksesibilitas; (3) bebaskan dari battery optimization; (4) izinkan autostart bila XOS menanyakannya; (5) bila Token TIDAK TERBACA, tempel token di kolom Token manual lalu Simpan." />
+            android:text="Langkah sekali saja sesudah install: (1) tekan Mulai service, izinkan root saat diminta; (2) aktifkan getgua client di Aksesibilitas; (3) bebaskan dari battery optimization; (4) izinkan autostart bila XOS menanyakannya; (5) bila Token TIDAK TERBACA, tempel token di kolom Token manual lalu Simpan. Layar virtual 1–8 nyala/mati lewat HTTP :8789 /virt/power." />
 
     </LinearLayout>
 
