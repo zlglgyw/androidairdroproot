@@ -202,6 +202,11 @@ class ScreensService : Service(), VirtualScreenHost.Callbacks {
     private fun startScreen(screen: Int) {
         val def = ScreensConfig.defFor(screen) ?: return
         val host = hosts[screen - 1] ?: return
+        // Idempotent: layar yang sudah ON (server jalan) jangan dibuatkan
+        // server kedua — bind kedua gagal dan referensi server yang sedang
+        // jalan akan hilang (ditemukan saat merge client, 28 Nov 2026:
+        // ClientService + BootReceiver sama-sama menyalakan service ini).
+        if (servers[screen - 1]?.isRunning() == true) return
         try {
             if (!host.start()) {
                 statusLine = "Layar $screen GAGAL start (display DEAD)"
