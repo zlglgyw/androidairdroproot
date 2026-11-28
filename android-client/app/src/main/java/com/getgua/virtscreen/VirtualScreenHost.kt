@@ -366,6 +366,52 @@ class VirtualScreenHost(
     // Bila refleksi gagal, pemanggil fallback ke root `input -d`.
     //
     // mode injeksi: ASYNC (1) — tidak blokir; sama seperti `input`.
+    // v2.1.0: cache metode injectInputEvent (refleksi sekali saja).
+    // 3-arg (event, displayId, mode) = API 30+; bila tidak ada,
+    // injeksi langsung tidak bisa (fallback root `input -d`).
+    private val injectMethod3: java.lang.reflect.Method? by lazy {
+        try {
+            val imClass = Class.forName("android.hardware.input.InputManager")
+            val m = imClass.getDeclaredMethod(
+                "injectInputEvent",
+                InputEvent::class.java,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            )
+            m.isAccessible = true
+            m
+        } catch (e: Exception) {
+            Log.w(TAG, "injectInputEvent 3-arg tidak ada: ${e.message}")
+            null
+        }
+    }
+
+    private val inputManagerInstance: Any? by lazy {
+        try {
+            val imClass = Class.forName("android.hardware.input.InputManager")
+            imClass.getDeclaredMethod("getInstance").invoke(null)
+        } catch (e: Exception) {
+            Log.w(TAG, "InputManager.getInstance gagal: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * v2.1.0 — suntik SATU MotionEvent (DOWN/MOVE/UP) ke display virtual.
+     * Perbaikan dari v0.3.2 (28 Nov 2026): v0.3.2 memakai
+     * `MotionEvent.obtain(downTime, eventTime, action, x, y, 0)` (event
+     * sederhana, toolType tidak diset) DAN menyuntik DOWN+UP/MOVE
+     * berurutan TANPA jeda waktu nyata — eventTime bilang 50 ms tapi
+     * kenyataannya semua event tiba nyaris bersamaan. Hasilnya:
+     * tombol sederhana merespons, tapi omnibox tidak fokus, kartu tab
+     * tidak terpilih, dan swipe tidak menggulir (RecyclerView butuh
+     * MOVE yang tersebar dalam waktu nyata untuk menghitung kecepatan).
+     * Perbaikan: (1) bangun MotionEvent LENGKAP seperti perintah
+     * `input` — PointerProperties toolType=FINGER + PointerCoords
+     * pressure=1/size=1; (2) pemanggil (clickAt/swipeAt) memberi jeda
+     * SystemClock.sleep NYATA antar event supaya gestur punya durasi
+     * seperti jari asli. Mode injeksi ASYNC (1).
+     */
     private fun injectMotionEventDirect(
         action: Int,
         x: Float,
@@ -373,12 +419,28 @@ class VirtualScreenHost(
         downTime: Long,
         eventTime: Long,
     ): Boolean {
+        val im = inputManagerInstance ?: return false
+        val inject = injectMethod3 ?: return false
         return try {
-            val imClass = Class.forName("android.hardware.input.InputManager")
-            val getInstance = imClass.getDeclaredMethod("getInstance")
-            val im = getInstance.invoke(null) ?: return false
-            val ev = MotionEvent.obtain(downTime, eventTime, action, x, y, 0)
-            ev.source = InputDevice.SOURCE_TOUCHSCREEN
+            val props = arrayOf(
+                MotionEvent.PointerProperties().apply {
+                    id = 0
+                    toolType = MotionEvent.TOOL_TYPE_FINGER
+                },
+            )
+            val coords = arrayOf(
+                MotionEvent.PointerCoords().apply {
+                    this.x = x
+                    this.y = y
+                    pressure = 1.0f
+                    size = 1.0f
+                },
+            )
+            val ev = MotionEvent.obtain(
+                downTime, eventTime, action, 1, props, coords,
+                0, 0, 1.0f, 1.0f, 0, 0,
+                InputDevice.SOURCE_TOUCHSCREEN, 0,
+            )
             try {
                 val setDisplayId = MotionEvent::class.java.getMethod(
                     "setDisplayId", Int::class.javaPrimitiveType,
@@ -387,16 +449,9 @@ class VirtualScreenHost(
             } catch (e: Exception) {
                 // API <30 tidak punya setDisplayId — lanjut tanpa itu.
             }
-            val inject = imClass.getDeclaredMethod(
-                "injectInputEvent",
-                InputEvent::class.java,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-            )
-            inject.isAccessible = true
             val result = inject.invoke(im, ev, displayId, 1) as? Boolean ?: false
             ev.recycle()
-            if (!result) Log.w(TAG, "injectInputEvent kembalikan false (action=$action x=$x y=$y)")
+            if (!result) Log.w(TAG, "injectInputEvent kembalikan false (action=$action x=$x y=$y display=$displayId)")
             result
         } catch (e: Exception) {
             Log.w(TAG, "injeksi langsung gagal: ${e.message}")
@@ -422,12 +477,15 @@ class VirtualScreenHost(
         if (x < 0 || x > WIDTH || y < 0 || y > HEIGHT) {
             return ClickResult(false, "none", "koordinat di luar layar ${WIDTH}x$HEIGHT: ($x,$y)")
         }
-        // v0.3.2: coba injeksi langsung dulu (bypass `input` shell yang
-        // MotionEvent-nya dibuang InputManager sejak 28 Nov 07:58 WIB).
+        // v2.1.0: injeksi langsung dulu. Jeda NYATA 90 ms antara DOWN
+        // dan UP — ketukan jari asli punya durasi; tanpa jeda, DOWN+UP
+        // tiba bersamaan dan sebagian view (omnibox, kartu tab) tidak
+        // mengenalinya sebagai ketukan.
         val now = SystemClock.uptimeMillis()
         val downOk = injectMotionEventDirect(MotionEvent.ACTION_DOWN, x, y, now, now)
         val upOk = if (downOk) {
-            injectMotionEventDirect(MotionEvent.ACTION_UP, x, y, now, now + 50)
+            SystemClock.sleep(90)
+            injectMotionEventDirect(MotionEvent.ACTION_UP, x, y, now, SystemClock.uptimeMillis())
         } else {
             false
         }
@@ -502,12 +560,17 @@ class VirtualScreenHost(
             val downOk = injectMotionEventDirect(MotionEvent.ACTION_DOWN, x1, y1, t0, t0)
             var moveOk = downOk
             if (downOk) {
-                val steps = 8
+                // v2.1.0: 16 langkah + jeda NYATA tiap langkah — geser
+                // jari asli tersebar dalam waktu; tanpa jeda, semua
+                // MOVE tiba bersamaan dan RecyclerView tidak menggulir.
+                val steps = 16
+                val stepMs = durL / steps
                 for (i in 1..steps) {
+                    SystemClock.sleep(stepMs)
                     val f = i.toFloat() / steps
                     val mx = x1 + (x2 - x1) * f
                     val my = y1 + (y2 - y1) * f
-                    val mt = t0 + durL * i / steps
+                    val mt = SystemClock.uptimeMillis()
                     if (!injectMotionEventDirect(MotionEvent.ACTION_MOVE, mx, my, t0, mt)) {
                         moveOk = false
                         break
@@ -515,7 +578,7 @@ class VirtualScreenHost(
                 }
             }
             val upOk = if (moveOk) {
-                injectMotionEventDirect(MotionEvent.ACTION_UP, x2, y2, t0, t0 + durL)
+                injectMotionEventDirect(MotionEvent.ACTION_UP, x2, y2, t0, SystemClock.uptimeMillis())
             } else {
                 false
             }

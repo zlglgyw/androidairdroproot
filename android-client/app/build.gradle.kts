@@ -4,8 +4,13 @@ plugins {
 }
 
 android {
-    // GETGUA VIRTUAL v2.0.0 (28 Nov 2026): nama + paket baru
-    // (com.getgua.layarvirtual), token DIHAPUS, UI baru, screen sharing.
+    // GETGUA VIRTUAL v2.1.0 (28 Nov 2026): perbaikan sentuhan layar
+    // virtual — injeksi MotionEvent lengkap (PointerProperties
+    // TOOL_TYPE_FINGER + PointerCoords pressure/size) + jeda waktu
+    // NYATA antar event (tap 90 ms, swipe 16 langkah), supaya ketuk,
+    // geser, dan fokus kolom teks jalan seperti jari asli.
+    // v2.0.0: nama + paket baru (com.getgua.layarvirtual), token
+    // DIHAPUS, UI baru, screen sharing.
     // namespace tetap "com.getgua.client" supaya kelas R tidak berubah;
     // applicationId-lah yang menjadi identitas install baru.
     // Aplikasi lama com.getgua.screens8 (v1.1.0) di-uninstall sesudah
@@ -17,8 +22,8 @@ android {
         applicationId = "com.getgua.layarvirtual"
         minSdk = 30
         targetSdk = 34
-        versionCode = 5
-        versionName = "2.0.0"
+        versionCode = 6
+        versionName = "2.1.0"
     }
 
     buildTypes {
