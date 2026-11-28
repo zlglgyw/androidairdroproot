@@ -112,7 +112,13 @@ class AutomationServer(
                     }
                     Log.i(TAG, "API ${req.method} ${req.path} body=${req.body.length}B")
                     val resp = router.handle(req)
-                    HttpApi.writeResponse(output, resp)
+                    if (resp.stream != null) {
+                        // v2.0.0: GET /stream — aliran MJPEG (tahan lama,
+                        // ditutup saat sesi berakhir / klien putus).
+                        HttpApi.writeStreamResponse(output, resp)
+                    } else {
+                        HttpApi.writeResponse(output, resp)
+                    }
                 }
             }
         } catch (e: Exception) {

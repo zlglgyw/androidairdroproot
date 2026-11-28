@@ -96,6 +96,17 @@ import java.net.URI
  * :8789 (POST /virt/power) → broadcast ke service 8-in-1.
  * API_VERSION 9.
  *
+ * v2.0.0 — "Getgua virtual" (28 Nov 2026, perintah Pak):
+ * (1) Nama paket jadi com.getgua.layarvirtual (RENAME dari
+ *     com.getgua.screens8); token DIHAPUS total (tanpa token —
+ *     hanya terjangkau dari tailnet privat).
+ * (2) Screen sharing: POST /stream/start {minutes?} (default 5 mnt,
+ *     maks 60 mnt, berhenti sendiri walau masih ditonton),
+ *     POST /stream/stop, GET /stream/status, GET /stream (MJPEG 2 fps,
+ *     hanya LIHAT — tanpa sentuhan). Saklar global sharing ada di
+ *     ScreensService (diatur MainActivity + :8789 POST /sharing).
+ * API_VERSION 10.
+ *
  * Endpoint (semua JSON kecuali /screenshot):
  *   GET  /health              -> {ok, version, screen, port, display,
  *                                 displayId, displayName, on, tempC,
@@ -133,7 +144,7 @@ import java.net.URI
  * seperti layanan lokal lain: hanya terjangkau dari tailnet privat.
  */
 object HttpApi {
-    const val API_VERSION = 9
+    const val API_VERSION = 10
     const val OP_TIMEOUT_MS = 15_000L
     const val MAX_BODY_BYTES = 1_000_000
     const val MAX_WAIT_MS = 30_000L
@@ -223,6 +234,23 @@ object HttpApi {
          * {"killed":true/false,"package":...}. Menolak host virt.
          */
         fun killPackage(pkg: String): String
+
+        // ---- Screen sharing (v2.0.0) ----
+
+        /** Apakah layar ini sedang di-stream (sesi aktif + sharing HIDUP). */
+        fun isStreaming(): Boolean
+
+        /** Mulai sesi stream (durasi menit) — mengembalikan JSON status sesi. */
+        fun startStream(minutes: Int): String
+
+        /** Hentikan sesi stream layar ini — mengembalikan JSON. */
+        fun stopStream(): String
+
+        /** Status sesi stream layar ini — mengembalikan JSON. */
+        fun streamStatusJson(): String
+
+        /** Frame JPEG terbaru untuk stream (null bila belum ada frame). */
+        fun streamFrame(): ByteArray?
     }
 
     data class HttpRequest(
@@ -239,6 +267,8 @@ object HttpApi {
         val body: ByteArray,
         /** Header tambahan (mis. X-Shot-Hash untuk /screenshot). */
         val extraHeaders: Map<String, String> = emptyMap(),
+        /** Sumber frame untuk respons streaming (MJPEG) — null = respons biasa. */
+        val stream: StreamSource? = null,
     ) {
         companion object {
             fun json(status: Int, body: String): HttpResponse =
@@ -248,7 +278,25 @@ object HttpApi {
                 json(status, MiniJson.err(message))
 
             fun okJson(body: String): HttpResponse = json(200, body)
+
+            /** Respons MJPEG (multipart/x-mixed-replace) untuk GET /stream. */
+            fun streaming(source: StreamSource): HttpResponse =
+                HttpResponse(
+                    status = 200,
+                    contentType = "multipart/x-mixed-replace; boundary=frame",
+                    body = ByteArray(0),
+                    stream = source,
+                )
         }
+    }
+
+    /** Sumber frame untuk respons streaming (MJPEG, GET /stream). */
+    interface StreamSource {
+        /** Frame JPEG berikutnya, atau null bila belum ada frame. */
+        fun nextFrame(): ByteArray?
+
+        /** Apakah stream masih boleh jalan (sesi aktif + sharing HIDUP). */
+        fun isActive(): Boolean
     }
 
     // ---- Parsing request (disalin dari getgua-browser, tidak diubah) ----
@@ -413,6 +461,49 @@ object HttpApi {
             (u.scheme == "http" || u.scheme == "https") && !u.host.isNullOrEmpty()
         } catch (e: Exception) {
             false
+        }
+    }
+
+    /**
+     * Tulis respons MJPEG (multipart/x-mixed-replace) — dipakai GET /stream.
+     * Satu frame tiap ~500ms (2 fps). Berhenti bila sesi berakhir
+     * (source.isActive() false), klien putus, atau 65 menit (pengaman di
+     * atas durasi sesi maks 60 menit). Murni Kotlin (tanpa Android).
+     */
+    fun writeStreamResponse(out: OutputStream, resp: HttpResponse) {
+        val source = resp.stream ?: return
+        val head = StringBuilder()
+        head.append("HTTP/1.1 200 OK\r\n")
+        head.append("Content-Type: multipart/x-mixed-replace; boundary=frame\r\n")
+        head.append("Cache-Control: no-cache, no-store, must-revalidate\r\n")
+        head.append("Pragma: no-cache\r\n")
+        head.append("Connection: close\r\n\r\n")
+        out.write(head.toString().toByteArray(Charsets.US_ASCII))
+        out.flush()
+        val deadlineMs = System.currentTimeMillis() + 65 * 60_000L
+        while (source.isActive() && System.currentTimeMillis() < deadlineMs) {
+            val frame = try {
+                source.nextFrame()
+            } catch (_: Exception) {
+                null
+            }
+            if (frame != null) {
+                try {
+                    val part =
+                        "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.size}\r\n\r\n"
+                    out.write(part.toByteArray(Charsets.US_ASCII))
+                    out.write(frame)
+                    out.write("\r\n".toByteArray(Charsets.US_ASCII))
+                    out.flush()
+                } catch (_: Exception) {
+                    break // klien putus
+                }
+            }
+            try {
+                Thread.sleep(500)
+            } catch (_: InterruptedException) {
+                break
+            }
         }
     }
 }
@@ -674,6 +765,51 @@ class ApiRouter(
                     val pkg = body["package"]
                         ?: return HttpApi.HttpResponse.error(400, "field package wajib")
                     HttpApi.HttpResponse.okJson(control.killPackage(pkg))
+                }
+                // v2.0.0 — screen sharing (MJPEG, hanya LIHAT, tanpa sentuhan):
+                //   POST /stream/start {minutes?} -> mulai sesi (default 5 mnt,
+                //       maks 60 mnt; berhenti sendiri walau masih ditonton)
+                //   POST /stream/stop              -> hentikan sesi layar ini
+                //   GET  /stream/status            -> {sharing, streaming,
+                //       remainingSeconds, minutes, startedAtMs, expiresAtMs}
+                //   GET  /stream                   -> aliran MJPEG (2 fps),
+                //       hanya selama sesi aktif; koneksi ditutup saat sesi
+                //       berakhir / sharing dimatikan / klien putus.
+                "/stream/start" -> {
+                    if (req.method != "POST") {
+                        return HttpApi.HttpResponse.error(405, "method harus POST")
+                    }
+                    val body = bodyObject(req)
+                    val minutes = body?.get("minutes")?.toIntOrNull()
+                        ?: ScreensService.DEFAULT_STREAM_MINUTES
+                    HttpApi.HttpResponse.okJson(control.startStream(minutes))
+                }
+                "/stream/stop" -> {
+                    if (req.method != "POST") {
+                        return HttpApi.HttpResponse.error(405, "method harus POST")
+                    }
+                    HttpApi.HttpResponse.okJson(control.stopStream())
+                }
+                "/stream/status" -> {
+                    if (req.method != "GET") {
+                        return HttpApi.HttpResponse.error(405, "method harus GET")
+                    }
+                    HttpApi.HttpResponse.okJson(control.streamStatusJson())
+                }
+                "/stream" -> {
+                    if (req.method != "GET") {
+                        return HttpApi.HttpResponse.error(405, "method harus GET")
+                    }
+                    if (!control.isStreaming()) {
+                        return HttpApi.HttpResponse.error(
+                            403, "tidak ada sesi stream aktif — mulai dulu lewat POST /stream/start"
+                        )
+                    }
+                    val source = object : HttpApi.StreamSource {
+                        override fun nextFrame(): ByteArray? = control.streamFrame()
+                        override fun isActive(): Boolean = control.isStreaming()
+                    }
+                    HttpApi.HttpResponse.streaming(source)
                 }
                                                                                                                                                                                                                 else -> HttpApi.HttpResponse.error(
                     404, "endpoint tidak dikenal: ${req.path}"

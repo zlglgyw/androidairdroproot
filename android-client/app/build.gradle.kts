@@ -4,20 +4,21 @@ plugins {
 }
 
 android {
-    // GABUNGAN v1.1.0 (28 Nov 2026): aplikasi ini sekarang berisi getgua
-    // client + 8 layar virtual. namespace tetap "com.getgua.client" supaya
-    // kelas R tidak berubah; applicationId-lah yang menjadi identitas
-    // install baru (com.getgua.screens8) — client lama :8766 di-uninstall
-    // sesudah APK gabungan ini terverifikasi.
+    // GETGUA VIRTUAL v2.0.0 (28 Nov 2026): nama + paket baru
+    // (com.getgua.layarvirtual), token DIHAPUS, UI baru, screen sharing.
+    // namespace tetap "com.getgua.client" supaya kelas R tidak berubah;
+    // applicationId-lah yang menjadi identitas install baru.
+    // Aplikasi lama com.getgua.screens8 (v1.1.0) di-uninstall sesudah
+    // APK ini terverifikasi.
     namespace = "com.getgua.client"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.getgua.screens8"
+        applicationId = "com.getgua.layarvirtual"
         minSdk = 30
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.1.0"
+        versionCode = 5
+        versionName = "2.0.0"
     }
 
     buildTypes {

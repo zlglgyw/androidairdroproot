@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import java.io.File
@@ -19,7 +20,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * Service 8-in-1 — SATU proses, 8 layar virtual kosong + 8 server HTTP.
+ * Service Getgua virtual v2.0.0 — SATU proses, 8 layar virtual kosong + 8 server HTTP.
  *
  * Layar 1..8 = port :8781..:8788. TIDAK ADA antrean, laporan, alert,
  * settings, watchdog browser, alarm, atau mesin airdrop — layar mulai
@@ -27,7 +28,7 @@ import java.util.concurrent.Executors
  *
  * ON/OFF per layar (Pak 28 Nov 2026 ~17:15–17:21 WIB): saklarnya ada di
  * getgua client (:8789, SELALU ON) — client kirim broadcast
- * com.getgua.screens8.POWER {screen: 1..8, on: true/false} (atau root
+ * com.getgua.layarvirtual.POWER {screen: 1..8, on: true/false} (atau root
  * `am broadcast` sebagai fallback). Service ini TIDAK PERNAH mati
  * sendiri (START_STICKY + notifikasi foreground ongoing) — yang mati
  * hanya layar yang di-OFF-kan: servernya berhenti, displaynya
@@ -39,18 +40,30 @@ import java.util.concurrent.Executors
  * INJECT_EVENTS (priv-app via modul Magisk) membuat sentuhan langsung
  * (InputManager.injectInputEvent di host) punya izin — itu yang
  * memperbaiki sentuhan yang mati di layar virtual sejak 28 Nov 2026.
+ *
+ * Screen sharing (v2.0.0): saklar global `sharingEnabled` (tersimpan di
+ * filesDir/sharing.json, default HIDUP) + satu sesi stream per layar
+ * (maks 5 menit default, bisa dicustom 1..60 menit, berhenti sendiri
+ * walau masih ditonton). Pemulihan aplikasi di layar sesudah reboot
+ * TIDAK otomatis (keputusan Pak 28 Nov 2026 ~20:47 WIB) — getgua.ai
+ * yang membuka/memulihkan sendiri.
  */
 class ScreensService : Service(), VirtualScreenHost.Callbacks {
 
     companion object {
         private const val TAG = "ScreensService"
-        private const val CHANNEL_ID = "screens8"
+        private const val CHANNEL_ID = "getgua_virtual"
         private const val NOTIF_ID = 88
         private const val POWER_FILE = "screens-power.json"
+        private const val SHARING_FILE = "sharing.json"
 
-        const val ACTION_START = "com.getgua.screens8.START"
-        const val ACTION_STOP = "com.getgua.screens8.STOP"
-        const val ACTION_POWER = "com.getgua.screens8.POWER"
+        /** Durasi default satu sesi stream (menit) — aturan Pak 20:15 WIB. */
+        const val DEFAULT_STREAM_MINUTES = 5
+        const val MAX_STREAM_MINUTES = 60
+
+        const val ACTION_START = "com.getgua.layarvirtual.START"
+        const val ACTION_STOP = "com.getgua.layarvirtual.STOP"
+        const val ACTION_POWER = "com.getgua.layarvirtual.POWER"
         const val EXTRA_SCREEN = "screen"
         const val EXTRA_ON = "on"
 
@@ -59,7 +72,7 @@ class ScreensService : Service(), VirtualScreenHost.Callbacks {
             private set
 
         @Volatile
-        var statusLine: String = "Layar 8in1: belum jalan"
+        var statusLine: String = "Getgua virtual: belum jalan"
             private set
 
         fun startIntent(context: Context): Intent =
@@ -80,12 +93,90 @@ class ScreensService : Service(), VirtualScreenHost.Callbacks {
     /** Status ON/OFF per layar (index 0 = layar 1). Tersimpan di POWER_FILE. */
     private val powerOn = BooleanArray(ScreensConfig.SCREEN_COUNT) { true }
 
+    // ---- Screen sharing (v2.0.0) ----
+
+    /** Saklar global screen sharing (default HIDUP). Tersimpan di SHARING_FILE. */
+    @Volatile
+    var sharingEnabled: Boolean = true
+        private set
+
+    /** Satu sesi stream per layar: mulai + durasi (ms). null = tidak ada sesi. */
+    data class StreamSession(val startedAtMs: Long, val durationMs: Long) {
+        fun expiresAtMs(): Long = startedAtMs + durationMs
+        fun remainingMs(nowMs: Long): Long = (expiresAtMs() - nowMs).coerceAtLeast(0)
+    }
+
+    /** Ringkasan satu layar untuk Router :8789 / MainActivity (baca in-process). */
+    data class ScreenInfo(
+        val id: Int,
+        val port: Int,
+        val displayName: String,
+        val on: Boolean,
+        val displayId: Int,
+        val screenStatus: String,
+        val currentPackage: String?,
+    )
+
+    /** Saklar global sharing — dipakai Router :8789 (POST /sharing) + MainActivity. */
+    fun setSharingEnabled(enabled: Boolean) {
+        sharingEnabled = enabled
+        persistSharing()
+        if (!enabled) {
+            // Matikan semua sesi stream yang sedang jalan.
+            for (c in controls) c?.stopStream()
+        }
+        Log.i(TAG, "screen sharing ${if (enabled) "HIDUP" else "MATI"}")
+    }
+
+    private fun persistSharing() {
+        try {
+            File(filesDir, SHARING_FILE).writeText(MiniJson.obj("sharing" to sharingEnabled))
+        } catch (e: Exception) {
+            Log.w(TAG, "simpan sharing gagal: $e")
+        }
+    }
+
+    private fun loadSharing() {
+        try {
+            val f = File(filesDir, SHARING_FILE)
+            if (!f.exists()) return
+            val m = MiniJson.parseObject(f.readText())
+            m["sharing"]?.let { sharingEnabled = it == "true" }
+        } catch (e: Exception) {
+            Log.w(TAG, "baca sharing gagal (pakai default HIDUP): $e")
+        }
+    }
+
+    /**
+     * Keadaan 8 layar, dibaca IN-PROCESS (tanpa probe HTTP — probe
+     * 127.0.0.1 ke /health layar terbukti gagal terus, v0.3.0).
+     * "on" = server layar itu benar-benar jalan + display valid.
+     */
+    fun screensInfo(): List<ScreenInfo> = ScreensConfig.SCREENS.map { def ->
+        val host = hosts[def.id - 1]
+        val serverRunning = servers[def.id - 1]?.isRunning() == true
+        val displayOk = host != null && host.displayId != Display.INVALID_DISPLAY
+        ScreenInfo(
+            id = def.id,
+            port = def.port,
+            displayName = def.displayName,
+            on = serverRunning && displayOk,
+            displayId = host?.displayId ?: -1,
+            screenStatus = host?.screenStatus ?: "OFF",
+            currentPackage = host?.currentPackage,
+        )
+    }
+
+    /** Apakah ada layar yang sedang di-stream sekarang. */
+    fun anyStreaming(): Boolean = controls.any { it?.isStreaming() == true }
+
     // ---- Siklus hidup service ----
 
     override fun onCreate() {
         super.onCreate()
         instance = this
         loadPower()
+        loadSharing()
         createNotificationChannel()
         // 8 host (display BELUM dibuat — startAll yang membuatnya, di main thread).
         for (def in ScreensConfig.SCREENS) {
@@ -305,7 +396,7 @@ class ScreensService : Service(), VirtualScreenHost.Callbacks {
             }
             "L${def.id}:$st"
         }
-        statusLine = "Layar 8in1: $onCount/8 ON — " + parts.joinToString(" ")
+        statusLine = "Getgua virtual: $onCount/8 ON — " + parts.joinToString(" ")
         try {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.notify(NOTIF_ID, buildNotification(statusLine))
@@ -345,7 +436,7 @@ class ScreensService : Service(), VirtualScreenHost.Callbacks {
             Notification.Builder(this)
         }
         return builder
-            .setContentTitle("Layar 8in1")
+            .setContentTitle("Getgua virtual")
             .setContentText("$text — API :8781–:8788")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             // v0.2.3 anti-kill: notifikasi ongoing — tidak bisa di-swipe hilang.
@@ -443,6 +534,75 @@ class ScreensService : Service(), VirtualScreenHost.Callbacks {
             MiniJson.ok("killed" to killed, "package" to pkg)
         }
 
+        // ---- Screen sharing (v2.0.0): satu sesi stream per layar ----
+
+        @Volatile
+        private var streamSession: StreamSession? = null
+
+        @Volatile
+        private var lastFallbackMs: Long = 0
+
+        /** Apakah layar ini sedang di-stream (sesi aktif + belum kedaluwarsa + sharing HIDUP). */
+        fun isStreaming(): Boolean {
+            val s = streamSession ?: return false
+            if (!this@ScreensService.sharingEnabled) return false
+            return SystemClock.uptimeMillis() < s.expiresAtMs()
+        }
+
+        /** Mulai sesi stream (durasi menit, 1..60; default 5). Mengembalikan JSON. */
+        fun startStream(minutes: Int): String {
+            if (!this@ScreensService.sharingEnabled) {
+                return MiniJson.ok("ok" to false, "error" to "sharing_off")
+            }
+            val mins = minutes.coerceIn(1, MAX_STREAM_MINUTES)
+            val now = SystemClock.uptimeMillis()
+            val session = StreamSession(startedAtMs = now, durationMs = mins * 60_000L)
+            streamSession = session
+            Log.i(TAG, "stream layar ${def.id} mulai ($mins mnt)")
+            return MiniJson.ok(
+                "streaming" to true,
+                "minutes" to mins,
+                "startedAtMs" to session.startedAtMs,
+                "expiresAtMs" to session.expiresAtMs(),
+            )
+        }
+
+        /** Hentikan sesi stream layar ini. */
+        fun stopStream(): String {
+            streamSession = null
+            Log.i(TAG, "stream layar ${def.id} berhenti")
+            return MiniJson.ok("streaming" to false)
+        }
+
+        /** Status sesi stream layar ini. */
+        fun streamStatusJson(): String {
+            val s = streamSession
+            val now = SystemClock.uptimeMillis()
+            val streaming = s != null && this@ScreensService.sharingEnabled && now < s.expiresAtMs()
+            return MiniJson.ok(
+                "sharing" to this@ScreensService.sharingEnabled,
+                "streaming" to streaming,
+                "remainingSeconds" to if (s == null) 0 else (s.remainingMs(now) / 1000),
+                "minutes" to if (s == null) 0 else (s.durationMs / 60_000),
+                "startedAtMs" to (s?.startedAtMs ?: 0),
+                "expiresAtMs" to (s?.expiresAtMs() ?: 0),
+            )
+        }
+
+        /**
+         * Frame JPEG terbaru untuk stream: frame ImageReader yang sudah
+         * ada (murah — tanpa capture baru). Bila belum ada frame,
+         * fallback root-screencap, paling cepat 1x per 2 detik.
+         */
+        fun streamFrame(): ByteArray? {
+            host.previewFrame()?.let { return it.first }
+            val now = SystemClock.uptimeMillis()
+            if (now - lastFallbackMs < 2000) return null
+            lastFallbackMs = now
+            val r = host.screenshot(true)
+            return if (r is ScreenCapture.CaptureResult.Image) r.jpeg else null
+        }
+
         /** /screenshot v0.2.6: JPEG (bila berubah / force) / JSON unchanged / error. */
         override fun screenshot(force: Boolean): HttpApi.HttpResponse = heavy {
             when (val res = host.screenshot(force)) {
@@ -533,7 +693,7 @@ class BootReceiver : BroadcastReceiver() {
 
 /**
  * Start service lewat broadcast — bisa dipanggil getgua client (:8789)
- * atau root `am broadcast -a com.getgua.screens8.START_SERVICE`
+ * atau root `am broadcast -a com.getgua.layarvirtual.START_SERVICE`
  * tanpa menyentuh layar fisik sama sekali.
  */
 class StartReceiver : BroadcastReceiver() {
@@ -554,7 +714,7 @@ class StartReceiver : BroadcastReceiver() {
 /**
  * Saklar ON/OFF layar — SATU-SATUNYA jalan (Pak 17:18–17:21 WIB).
  * Getgua client (:8789, SELALU ON) kirim broadcast ini; fallback root:
- * `am broadcast -a com.getgua.screens8.POWER --ei screen 3 --ez on false`.
+ * `am broadcast -a com.getgua.layarvirtual.POWER --ei screen 3 --ez on false`.
  * Bila service belum jalan, broadcast ini MENYALAKANNYA dulu (service
  * dibuat di onCreate, lalu power diterapkan di onStartCommand).
  */

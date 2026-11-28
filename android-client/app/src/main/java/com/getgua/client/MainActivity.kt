@@ -4,45 +4,79 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import android.view.ViewGroup
 import android.widget.Button
-import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import com.getgua.virtscreen.ScreensService
 import kotlin.concurrent.thread
 
 /**
- * UI setup minimal: status + tombol sekali jalan.
+ * UI Getgua virtual v2.0.0 (mockup Pak 28 Nov 2026):
+ * - Client: status SAJA (hidup/mati), BUKAN tombol.
+ * - Screen sharing: saklar hidup/mati + status sedang bagi layar/tidak.
+ * - Virtual aplikasi: 8 kartu layar (port, tombol on/off, display id,
+ *   status: idle / lagi kerjain apa / kosong).
  * Pemakaian sehari-hari lewat HTTP, bukan lewat UI ini.
- *
- * Gabungan v1.1.0 (28 Nov 2026): UI ini juga menampilkan status 8 layar
- * virtual; tombol Mulai/Berhenti mengendalikan client (:8789) DAN layar.
  */
 class MainActivity : Activity() {
 
-    private lateinit var tvService: TextView
-    private lateinit var tvToken: TextView
+    private lateinit var tvClient: TextView
+    private lateinit var swSharing: Switch
+    private lateinit var tvSharingStatus: TextView
+    private lateinit var llScreens: LinearLayout
     private lateinit var tvRoot: TextView
     private lateinit var tvA11y: TextView
     private lateinit var tvBattery: TextView
-    private lateinit var tvScreens: TextView
-    private lateinit var etToken: EditText
+
+    /** Satu baris kartu per layar (dibangun sekali, diperbarui tiap refresh). */
+    private data class ScreenCard(
+        val btnPower: Button,
+        val tvDisplay: TextView,
+        val tvStatus: TextView,
+    )
+
+    private val cards = ArrayList<ScreenCard>()
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val refreshRunnable = object : Runnable {
+        override fun run() {
+            refreshStatus()
+            handler.postDelayed(this, 2000)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         AppLog.init(this)
         Automation.init(this)
-        TokenStore.init(this)
 
-        tvService = findViewById(R.id.tvService)
-        tvToken = findViewById(R.id.tvToken)
+        tvClient = findViewById(R.id.tvClient)
+        swSharing = findViewById(R.id.swSharing)
+        tvSharingStatus = findViewById(R.id.tvSharingStatus)
+        llScreens = findViewById(R.id.llScreens)
         tvRoot = findViewById(R.id.tvRoot)
         tvA11y = findViewById(R.id.tvA11y)
         tvBattery = findViewById(R.id.tvBattery)
-        tvScreens = findViewById(R.id.tvScreens)
-        etToken = findViewById(R.id.etToken)
+
+        buildScreenCards()
+
+        swSharing.setOnCheckedChangeListener { _, checked ->
+            val svc = ScreensService.instance
+            if (svc == null) {
+                Toast.makeText(this, "Service layar belum jalan", Toast.LENGTH_SHORT).show()
+                swSharing.isChecked = false
+                return@setOnCheckedChangeListener
+            }
+            if (svc.sharingEnabled != checked) svc.setSharingEnabled(checked)
+            refreshStatus()
+        }
 
         findViewById<Button>(R.id.btnStart).setOnClickListener {
             startForegroundService(Intent(this, ClientService::class.java))
@@ -69,65 +103,103 @@ class MainActivity : Activity() {
             }
         }
         findViewById<Button>(R.id.btnRefresh).setOnClickListener { refreshStatus() }
-        findViewById<Button>(R.id.btnSaveToken).setOnClickListener {
-            val t = etToken.text.toString().trim()
-            if (t.length < 20) {
-                Toast.makeText(this, "Token terlalu pendek (min 20 karakter)", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            thread(isDaemon = true) {
-                val ok = TokenStore.saveManualToken(t)
-                runOnUiThread {
-                    if (ok) {
-                        etToken.setText("")
-                        Toast.makeText(this, "Token manual tersimpan", Toast.LENGTH_SHORT).show()
-                    } else {
-                        Toast.makeText(this, "Gagal menyimpan token", Toast.LENGTH_SHORT).show()
-                    }
-                    refreshStatus()
-                }
-            }
-        }
-        findViewById<Button>(R.id.btnClearToken).setOnClickListener {
-            thread(isDaemon = true) {
-                val ok = TokenStore.clearManualToken()
-                runOnUiThread {
-                    Toast.makeText(
-                        this,
-                        if (ok) "Token manual dihapus — kembali ke file Termux" else "Gagal menghapus token",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                    refreshStatus()
-                }
-            }
-        }
     }
 
     override fun onResume() {
         super.onResume()
         refreshStatus()
+        handler.postDelayed(refreshRunnable, 2000)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        handler.removeCallbacks(refreshRunnable)
+    }
+
+    /** Bangun 8 kartu layar sekali (judul + tombol on/off + 2 baris status). */
+    private fun buildScreenCards() {
+        for (n in 1..8) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, 12, 0, 12)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                )
+            }
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                )
+            }
+            val tvTitle = TextView(this).apply {
+                text = "Layar $n  port ${8780 + n}"
+                textSize = 16f
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+                )
+            }
+            val btnPower = Button(this).apply {
+                text = "NYALAKAN"
+                setOnClickListener {
+                    val svc = ScreensService.instance
+                    if (svc == null) {
+                        Toast.makeText(this@MainActivity, "Service layar belum jalan", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    val info = svc.screensInfo().firstOrNull { it.id == n }
+                    val turnOn = info?.on != true
+                    svc.powerScreen(n, turnOn)
+                    refreshStatus()
+                }
+            }
+            row.addView(tvTitle)
+            row.addView(btnPower)
+            val tvDisplay = TextView(this).apply { text = "Display id: …" }
+            val tvStatus = TextView(this).apply { text = "Status layar: …" }
+            card.addView(row)
+            card.addView(tvDisplay)
+            card.addView(tvStatus)
+            llScreens.addView(card)
+            cards.add(ScreenCard(btnPower, tvDisplay, tvStatus))
+        }
     }
 
     private fun refreshStatus() {
-        tvService.text = "Service: " + if (ClientService.running) "JALAN (port 8789)" else "berhenti"
+        tvClient.text = "Getgua client: " + if (ClientService.running) "HIDUP (port 8789)" else "MATI"
         tvA11y.text = "Aksesibilitas: " +
             if (GetguaAccessibilityService.isActive()) "AKTIF" else "tidak aktif — aktifkan di Pengaturan > Aksesibilitas"
         tvBattery.text = "Baterai: " + (DeviceInfo.batteryLevel(this)?.let { "$it%" } ?: "…")
-        tvScreens.text = "Layar virtual: " + (
-            ScreensService.instance?.screensSummary()?.joinToString("\n") ?: "service belum jalan"
-            )
-        tvToken.text = "Token: memeriksa…"
+        val svc = ScreensService.instance
+        swSharing.isChecked = svc?.sharingEnabled ?: true
+        tvSharingStatus.text = "Screen sharing: " +
+            if (svc?.anyStreaming() == true) "SEDANG BAGI LAYAR" else "tidak bagi layar"
+        // Kartu layar.
+        val infos = svc?.screensInfo()
+        for (n in 1..8) {
+            val card = cards.getOrNull(n - 1) ?: continue
+            val info = infos?.firstOrNull { it.id == n }
+            if (info == null) {
+                card.btnPower.text = "NYALAKAN"
+                card.tvDisplay.text = "Display id: —"
+                card.tvStatus.text = "Status layar: service belum jalan"
+                continue
+            }
+            card.btnPower.text = if (info.on) "MATIKAN" else "NYALAKAN"
+            card.tvDisplay.text = "Display id: " + if (info.displayId >= 0) info.displayId.toString() else "—"
+            card.tvStatus.text = "Status layar: " + when {
+                !info.on -> "OFF"
+                info.currentPackage != null -> "${info.screenStatus} — ${info.currentPackage}"
+                else -> "idle (kosong)"
+            }
+        }
+        // Root (bisa memanggil `su`) — cek di thread latar.
         tvRoot.text = "Root: memeriksa…"
-        // Cek token + root di thread latar (keduanya bisa memanggil `su`).
         thread(isDaemon = true) {
-            val source = TokenStore.tokenSource()
             val rootOk = RootShell.isRootAvailable()
             runOnUiThread {
-                tvToken.text = "Token: " + when (source) {
-                    TokenStore.SOURCE_MANUAL -> "TERBACA (manual — input aplikasi)"
-                    TokenStore.SOURCE_FILE -> "TERBACA (file Termux)"
-                    else -> "TIDAK TERBACA — masukkan token manual di bawah"
-                }
                 tvRoot.text = "Root: " + if (rootOk) "tersedia (uid=0)" else "TIDAK TERSEDIA — izinkan root saat prompt muncul"
             }
         }

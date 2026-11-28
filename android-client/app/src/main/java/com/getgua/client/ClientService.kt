@@ -51,8 +51,6 @@ class ClientService : Service() {
         super.onCreate()
         AppLog.init(this)
         Automation.init(this)
-        TokenStore.init(this)
-        TokenStore.reload()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

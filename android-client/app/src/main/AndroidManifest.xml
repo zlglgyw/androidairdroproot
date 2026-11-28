@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- HTTP server kendali jarak jauh (Tailscale, token-auth). -->
+    <!-- v2.0.0 (28 Nov 2026): token DIHAPUS — server hanya terjangkau
+         dari tailnet privat (Tailscale). -->
+    <!-- HTTP server kendali jarak jauh (Tailscale). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Foreground service agar tidak di-kill Android seperti Termux. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -12,7 +14,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Minta pengecualian battery optimization (aksi Pak, sekali saja). -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <!-- Gabungan v1.1.0 (28 Nov 2026): 8 layar virtual. -->
+    <!-- Getgua virtual: 8 layar virtual. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -20,8 +22,21 @@
          lewat modul Magisk — tanpa ini MotionEvent di VirtualDisplay dibuang). -->
     <uses-permission android:name="android.permission.INJECT_EVENTS" />
 
+    <!-- PERBAIKAN LAUNCH v2.0.0 (28 Nov 2026): tanpa <queries> ini,
+         getLaunchIntentForPackage() mengembalikan null di Android 11
+         untuk aplikasi lain — POST /screen/launch selalu gagal
+         ({"ok":true,"launched":false}) dan fallback root pun ikut gagal
+         karena memakai getLaunchIntentForPackage yang sama. Blok ini
+         yang membuat aplikasi lain bisa DILIHAT + diluncurkan ke layar. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
-        android:label="getgua client"
+        android:label="Getgua virtual"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false"
@@ -42,12 +57,12 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Remote control server for the owner's automation agent: token-authenticated HTTP control over Tailscale." />
+                android:value="Remote control server for the owner's automation agent: HTTP control over the owner's private Tailscale network." />
         </service>
 
-        <!-- 8 layar virtual (gabungan v1.1.0): satu service, 8 display +
+        <!-- 8 layar virtual (Getgua virtual v2.0.0): satu service, 8 display +
              8 server HTTP :8781–:8788. ON/OFF per layar lewat broadcast
-             com.getgua.screens8.POWER (dari Router :8789) atau root. -->
+             com.getgua.layarvirtual.POWER (dari Router :8789) atau root. -->
         <service
             android:name="com.getgua.virtscreen.ScreensService"
             android:exported="false"
@@ -57,7 +72,7 @@
             android:name="com.getgua.virtscreen.StartReceiver"
             android:exported="true">
             <intent-filter>
-                <action android:name="com.getgua.screens8.START_SERVICE" />
+                <action android:name="com.getgua.layarvirtual.START_SERVICE" />
             </intent-filter>
         </receiver>
 
@@ -65,7 +80,7 @@
             android:name="com.getgua.virtscreen.PowerReceiver"
             android:exported="true">
             <intent-filter>
-                <action android:name="com.getgua.screens8.POWER" />
+                <action android:name="com.getgua.layarvirtual.POWER" />
             </intent-filter>
         </receiver>
 

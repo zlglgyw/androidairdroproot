@@ -1,9 +1,9 @@
 package com.getgua.virtscreen
 
 /**
- * Konfigurasi sistem 8-in-1 — DITULIS TANGAN, bukan digenerate build.
+ * Konfigurasi Getgua virtual v2.0.0 — DITULIS TANGAN, bukan digenerate build.
  *
- * Satu aplikasi (com.getgua.screens8), SATU proses, 8 layar virtual
+ * Satu aplikasi (com.getgua.layarvirtual), SATU proses, 8 layar virtual
  * kosong (480x854 dpi 160) + 8 server HTTP (satu per layar).
  *
  * Layar 1..8 = port :8781..:8788 (8780 + id). TIDAK ADA tugas default,
@@ -17,13 +17,17 @@ package com.getgua.virtscreen
  * total: force-stop aplikasi di layar itu + hancurkan display + matikan
  * servernya. ON = display baru yang kosong + server hidup.
  *
+ * Screen sharing (v2.0.0): tiap layar bisa di-stream (MJPEG) ke aplikasi
+ * penonton "screen sharing" — satu sesi maks 5 menit (default, bisa
+ * dicustom), berhenti sendiri walau masih ditonton.
+ *
  * Identitas perangkat (Android ID, model, fingerprint) TIDAK diubah.
  */
 object ScreensConfig {
-    const val PACKAGE_NAME = "com.getgua.screens8"
-    const val VERSION_NAME = "1.0.0"
-    const val VERSION_CODE = 1
-    const val APP_NAME = "Layar 8in1"
+    const val PACKAGE_NAME = "com.getgua.layarvirtual"
+    const val VERSION_NAME = "2.0.0"
+    const val VERSION_CODE = 5
+    const val APP_NAME = "Getgua virtual"
 
     /** Satu layar virtual: id, port API, nama display, suffix file data. */
     data class ScreenDef(

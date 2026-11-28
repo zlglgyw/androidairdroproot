@@ -9,12 +9,6 @@ import com.getgua.virtscreen.ScreensService
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.concurrent.Callable
-import java.util.concurrent.Executors
-import java.util.concurrent.Future
-import java.util.concurrent.TimeUnit
 
 /**
  * Routing endpoint HTTP. Cerminan phone_server v3 (endpoint, bentuk
@@ -23,14 +17,19 @@ import java.util.concurrent.TimeUnit
  * - Respons tap membawa `method`, `attempts`, dan `ui_changed`.
  * - /health membawa status accessibility + root + versi aplikasi.
  *
- * Semua permintaan wajib header X-Token (nilai dari
- * phone_config.json Termux). Aksi tunggal adalah POST dengan
- * body JSON, seperti phone_server.
+ * v2.0.0 (28 Nov 2026): TOKEN DIHAPUS TOTAL — semua endpoint tanpa
+ * X-Token (hanya terjangkau dari tailnet privat). /virt/power kini
+ * membaca keadaan layar IN-PROCESS dari ScreensService (probe HTTP
+ * 127.0.0.1 ke /health layar terbukti gagal terus, v0.3.0) dan batas
+ * verifikasi ON naik 8 dtk -> 30 dtk (layar butuh >8 dtk untuk nyala).
+ * + GET/POST /sharing (saklar global screen sharing).
+ *
+ * Aksi tunggal adalah POST dengan body JSON, seperti phone_server.
  */
 class Router(private val context: Context) {
 
     companion object {
-        const val APP_VERSION = "1.1.0"
+        const val APP_VERSION = "2.0.0"
         const val REC_FILE = "/sdcard/phone_rec.mp4"
     }
 
@@ -38,15 +37,6 @@ class Router(private val context: Context) {
     private var recProc: Process? = null
 
     fun handle(req: HttpServer.Request): HttpServer.Response {
-        // --- Auth: semua endpoint wajib token. ---
-        val token = TokenStore.getToken()
-        if (token == null) {
-            return jsonErr(403, "token_not_configured")
-        }
-        if (req.headers["x-token"] != token) {
-            return jsonErr(403, "forbidden")
-        }
-
         val body = try {
             if (req.body.isEmpty()) JSONObject()
             else JSONObject(req.body.toString(Charsets.UTF_8))
@@ -77,6 +67,7 @@ class Router(private val context: Context) {
             "/logcat" -> logcat(req)
             "/ui" -> ui()
             "/virt/power" -> virtPowerGet()
+            "/sharing" -> sharingGet()
             else -> jsonErr(404, "not found")
         }
     }
@@ -91,7 +82,6 @@ class Router(private val context: Context) {
             .put("screen_on", DeviceInfo.screenOn(context) ?: JSONObject.NULL)
             .put("accessibility_active", GetguaAccessibilityService.isActive())
             .put("root_available", RootShell.isRootAvailable())
-            .put("token_configured", TokenStore.isConfigured())
         return jsonOk(obj)
     }
 
@@ -241,7 +231,6 @@ class Router(private val context: Context) {
 
     private fun handlePost(req: HttpServer.Request, body: JSONObject): HttpServer.Response {
         return when (req.path) {
-            "/rotate_token" -> rotateToken(body)
             "/record/start" -> recordStart(body)
             "/record/stop" -> recordStop()
             "/tap" -> action("tap") {
@@ -307,6 +296,7 @@ class Router(private val context: Context) {
                 Automation.wait(body.optDouble("seconds", 1.0))
             }
             "/virt/power" -> virtPowerPost(body)
+            "/sharing" -> sharingPost(body)
             else -> jsonErr(404, "not found")
         }
     }
@@ -326,16 +316,6 @@ class Router(private val context: Context) {
         obj.put("attempts", r.attempts)
         if (r.uiChanged != null) obj.put("ui_changed", r.uiChanged)
         return jsonOk(obj)
-    }
-
-    private fun rotateToken(body: JSONObject): HttpServer.Response {
-        val newToken = body.optString("new_token", "")
-        if (newToken.length < 20) {
-            return jsonErr(400, "token too short")
-        }
-        val ok = TokenStore.rotate(newToken)
-        AppLog.log("rotate_token", "ok=$ok")
-        return jsonOk(JSONObject().put("ok", ok))
     }
 
     private fun recordStart(body: JSONObject): HttpServer.Response {
@@ -389,56 +369,46 @@ class Router(private val context: Context) {
     // Control plane (:8789, selalu ON) vs data plane (:8781–:8788, hidup
     // hanya saat layarnya ON). POST mengirim broadcast (manifest-registered)
     // yang membangunkan ScreensService bila mati, lalu memverifikasi
-    // keadaan port target — jadi responsnya terkonfirmasi, bukan
-    // fire-and-forget. GET mem-probe /health ke-8 port secara paralel.
-    // Semua endpoint tetap wajib header X-Token (handle() di atas).
+    // keadaan layar — jadi responsnya terkonfirmasi, bukan
+    // fire-and-forget.
+    //
+    // v2.0.0: keadaan layar dibaca IN-PROCESS dari ScreensService
+    // (screensInfo) — probe HTTP 127.0.0.1 ke /health layar terbukti
+    // gagal terus (v0.3.0, didokumentasikan di HttpApi). Batas verifikasi
+    // ON naik 8 dtk -> 30 dtk (layar butuh >8 dtk untuk nyala, v1.1.0).
     // ------------------------------------------------------------------
 
-    /** Probe satu port layar: true bila /health menjawab 200. */
-    private fun probeScreen(port: Int, timeoutMs: Int = 700): Boolean {
-        return try {
-            val conn = URL("http://127.0.0.1:$port/health").openConnection() as HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.connectTimeout = timeoutMs
-            conn.readTimeout = timeoutMs
-            conn.connect()
-            val ok = conn.responseCode == 200
-            try {
-                conn.inputStream.close()
-            } catch (_: Exception) {
+    /** Keadaan 8 layar (in-process). Bila service belum jalan, semua OFF. */
+    private fun screensInfo(): List<ScreensService.ScreenInfo> {
+        return ScreensService.instance?.screensInfo()
+            ?: ScreensConfig.SCREENS.map { def ->
+                ScreensService.ScreenInfo(
+                    id = def.id,
+                    port = def.port,
+                    displayName = def.displayName,
+                    on = false,
+                    displayId = -1,
+                    screenStatus = "OFF",
+                    currentPackage = null,
+                )
             }
-            conn.disconnect()
-            ok
-        } catch (_: Exception) {
-            false
-        }
     }
 
     private fun virtPowerGet(): HttpServer.Response {
-        val pool = Executors.newFixedThreadPool(ScreensConfig.SCREEN_COUNT)
-        return try {
-            val futures: List<Future<Boolean>> = ScreensConfig.SCREENS.map { def ->
-                pool.submit(Callable { probeScreen(def.port) })
-            }
-            val arr = JSONArray()
-            for ((i, def) in ScreensConfig.SCREENS.withIndex()) {
-                val on = try {
-                    futures[i].get(2, TimeUnit.SECONDS)
-                } catch (_: Exception) {
-                    false
-                }
-                arr.put(
-                    JSONObject()
-                        .put("screen", def.id)
-                        .put("port", def.port)
-                        .put("display", def.displayName)
-                        .put("on", on),
-                )
-            }
-            jsonOk(JSONObject().put("ok", true).put("screens", arr))
-        } finally {
-            pool.shutdownNow()
+        val arr = JSONArray()
+        for (info in screensInfo()) {
+            arr.put(
+                JSONObject()
+                    .put("screen", info.id)
+                    .put("port", info.port)
+                    .put("display", info.displayName)
+                    .put("on", info.on)
+                    .put("displayId", info.displayId)
+                    .put("screenStatus", info.screenStatus)
+                    .put("currentPackage", info.currentPackage ?: JSONObject.NULL),
+            )
         }
+        return jsonOk(JSONObject().put("ok", true).put("screens", arr))
     }
 
     private fun virtPowerPost(body: JSONObject): HttpServer.Response {
@@ -453,11 +423,13 @@ class Router(private val context: Context) {
             .putExtra(ScreensService.EXTRA_SCREEN, screen)
             .putExtra(ScreensService.EXTRA_ON, on)
         context.sendBroadcast(intent)
-        // Verifikasi: tunggu sampai port target mencerminkan keadaan yang diminta.
-        val deadline = SystemClock.uptimeMillis() + 8000
+        // Verifikasi in-process: tunggu sampai keadaan layar mencerminkan
+        // yang diminta (batas 30 dtk — layar butuh >8 dtk untuk nyala).
+        val deadline = SystemClock.uptimeMillis() + 30_000
         var verified = false
         while (SystemClock.uptimeMillis() < deadline) {
-            if (probeScreen(def.port, 500) == on) {
+            val info = screensInfo().firstOrNull { it.id == screen }
+            if (info != null && info.on == on) {
                 verified = true
                 break
             }
@@ -476,6 +448,38 @@ class Router(private val context: Context) {
             .put("verified", verified)
         if (!verified) obj.put("error", "timeout_menunggu_layar")
         return jsonOk(obj)
+    }
+
+    // ------------------------------------------------------------------
+    // /sharing — saklar global screen sharing (v2.0.0)
+    // GET  -> {ok, sharing, streaming (ada layar yang sedang di-stream)}
+    // POST {enabled: true/false} -> {ok, sharing, streaming}
+    // ------------------------------------------------------------------
+
+    private fun sharingGet(): HttpServer.Response {
+        val svc = ScreensService.instance
+        return jsonOk(
+            JSONObject()
+                .put("ok", true)
+                .put("sharing", svc?.sharingEnabled ?: true)
+                .put("streaming", svc?.anyStreaming() ?: false),
+        )
+    }
+
+    private fun sharingPost(body: JSONObject): HttpServer.Response {
+        val enabled = body.optBoolean("enabled", true)
+        val svc = ScreensService.instance
+        if (svc == null) {
+            return jsonErr(503, "screens_service_belum_jalan")
+        }
+        svc.setSharingEnabled(enabled)
+        AppLog.log("sharing", "enabled=$enabled")
+        return jsonOk(
+            JSONObject()
+                .put("ok", true)
+                .put("sharing", svc.sharingEnabled)
+                .put("streaming", svc.anyStreaming()),
+        )
     }
 
     // ------------------------------------------------------------------

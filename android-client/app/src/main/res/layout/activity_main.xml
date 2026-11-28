@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- UI setup minimal: status + tombol sekali jalan.
-     Pemakaian sehari-hari lewat HTTP, bukan lewat UI ini. -->
+<!-- Getgua virtual v2.0.0: status client (bukan tombol), saklar screen
+     sharing, 8 kartu layar (dibangun di MainActivity). -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent">
@@ -14,7 +14,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="getgua client"
+            android:text="Getgua virtual"
             android:textSize="24sp"
             android:textStyle="bold" />
 
@@ -22,25 +22,61 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="Server kendali HP — port 8789 (Tailscale, token-auth) + 8 layar virtual :8781–:8788" />
+            android:text="Server kendali HP — port 8789 (Tailscale) + 8 layar virtual :8781–:8788" />
 
         <TextView
-            android:id="@+id/tvService"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="Service: …" />
+            android:text="Client"
+            android:textSize="18sp"
+            android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/tvToken"
+            android:id="@+id/tvClient"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Token: …" />
+            android:text="Getgua client: …" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Screen sharing"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <Switch
+            android:id="@+id/swSharing"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Screen sharing (hidup / mati)" />
+
+        <TextView
+            android:id="@+id/tvSharingStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Screen sharing: …" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Virtual aplikasi"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:id="@+id/llScreens"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
 
         <TextView
             android:id="@+id/tvRoot"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
             android:text="Root: …" />
 
         <TextView
@@ -54,40 +90,6 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Baterai: …" />
-
-        <TextView
-            android:id="@+id/tvScreens"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Layar virtual: …" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="Token manual (dipakai bila pembacaan file Termux gagal):"
-            android:textStyle="bold" />
-
-        <EditText
-            android:id="@+id/etToken"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="Tempel token di sini"
-            android:inputType="textPassword"
-            android:importantForAutofill="no" />
-
-        <Button
-            android:id="@+id/btnSaveToken"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Simpan token manual" />
-
-        <Button
-            android:id="@+id/btnClearToken"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Hapus token manual" />
 
         <Button
             android:id="@+id/btnStart"
@@ -124,7 +126,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="Langkah sekali saja sesudah install: (1) tekan Mulai service, izinkan root saat diminta; (2) aktifkan getgua client di Aksesibilitas; (3) bebaskan dari battery optimization; (4) izinkan autostart bila XOS menanyakannya; (5) bila Token TIDAK TERBACA, tempel token di kolom Token manual lalu Simpan. Layar virtual 1–8 nyala/mati lewat HTTP :8789 /virt/power." />
+            android:text="Langkah sekali saja sesudah install: (1) tekan Mulai service, izinkan root saat diminta; (2) aktifkan Getgua virtual di Aksesibilitas; (3) bebaskan dari battery optimization; (4) izinkan autostart bila XOS menanyakannya. Layar virtual 1–8 nyala/mati lewat tombol di kartu layar atau HTTP :8789 /virt/power. Screen sharing ditonton dari aplikasi screen sharing di HP lain (Tailscale)." />
 
     </LinearLayout>
 
