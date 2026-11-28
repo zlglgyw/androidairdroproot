@@ -401,10 +401,10 @@ object Automation {
     }
 
     fun launch(pkg: String): ActionResult {
-        val allowed = TokenStore.allowedPackages()
-        if (allowed.isNotEmpty() && pkg !in allowed) {
-            return ActionResult(false, "blocked_not_allowed_package")
-        }
+        // v2.0.0: token + allowlist DIHAPUS — satu-satunya perlindungan
+        // adalah tailnet privat (Tailscale). (Allowlist dulu dibaca dari
+        // phone_config.json, tapi pembacaan file dari UID aplikasi sudah
+        // gagal sejak 15 Nov 2026, jadi cek ini sudah lama tidak aktif.)
         val ok = RootShell.run(
             listOf("monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1"),
             15,
@@ -423,10 +423,6 @@ object Automation {
     fun stopApp(pkg: String): ActionResult {
         if (pkg in PROTECTED_PACKAGES) {
             return ActionResult(false, "blocked_protected_package")
-        }
-        val allowed = TokenStore.allowedPackages()
-        if (allowed.isNotEmpty() && pkg !in allowed) {
-            return ActionResult(false, "blocked_not_allowed_package")
         }
         RootShell.run(listOf("am", "force-stop", pkg), 15)
         repeat(20) {

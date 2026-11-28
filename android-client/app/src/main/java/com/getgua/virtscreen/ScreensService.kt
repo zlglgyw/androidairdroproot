@@ -543,14 +543,14 @@ class ScreensService : Service(), VirtualScreenHost.Callbacks {
         private var lastFallbackMs: Long = 0
 
         /** Apakah layar ini sedang di-stream (sesi aktif + belum kedaluwarsa + sharing HIDUP). */
-        fun isStreaming(): Boolean {
+        override fun isStreaming(): Boolean {
             val s = streamSession ?: return false
             if (!this@ScreensService.sharingEnabled) return false
             return SystemClock.uptimeMillis() < s.expiresAtMs()
         }
 
         /** Mulai sesi stream (durasi menit, 1..60; default 5). Mengembalikan JSON. */
-        fun startStream(minutes: Int): String {
+        override fun startStream(minutes: Int): String {
             if (!this@ScreensService.sharingEnabled) {
                 return MiniJson.ok("ok" to false, "error" to "sharing_off")
             }
@@ -568,14 +568,14 @@ class ScreensService : Service(), VirtualScreenHost.Callbacks {
         }
 
         /** Hentikan sesi stream layar ini. */
-        fun stopStream(): String {
+        override fun stopStream(): String {
             streamSession = null
             Log.i(TAG, "stream layar ${def.id} berhenti")
             return MiniJson.ok("streaming" to false)
         }
 
         /** Status sesi stream layar ini. */
-        fun streamStatusJson(): String {
+        override fun streamStatusJson(): String {
             val s = streamSession
             val now = SystemClock.uptimeMillis()
             val streaming = s != null && this@ScreensService.sharingEnabled && now < s.expiresAtMs()
@@ -594,7 +594,7 @@ class ScreensService : Service(), VirtualScreenHost.Callbacks {
          * ada (murah — tanpa capture baru). Bila belum ada frame,
          * fallback root-screencap, paling cepat 1x per 2 detik.
          */
-        fun streamFrame(): ByteArray? {
+        override fun streamFrame(): ByteArray? {
             host.previewFrame()?.let { return it.first }
             val now = SystemClock.uptimeMillis()
             if (now - lastFallbackMs < 2000) return null
