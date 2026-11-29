@@ -2,6 +2,7 @@ package com.getgua.screensharing
 
 import android.app.Activity
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -17,14 +18,23 @@ import kotlin.concurrent.thread
 
 /**
  * Detail satu layar (mockup Pak 28 Nov 2026):
- * - "Layar virtual N"
+ * - "Layar virtual N" / "Layar fisik" (screen == 0)
  * - STATUS: Hidupkan / matikan (untuk MELIHAT layar / mematikan layar)
  * - Custom: (masukan angka satuan menit) hidupkan / matikan
- * - Tampilan layar (screen sharing) — aliran MJPEG, hanya LIHAT.
+ * - Tampilan layar (screen sharing) — aliran MJPEG (virtual) atau
+ *   screenshot berkala (fisik), hanya LIHAT.
  *
  * Satu sesi maks 5 menit (default, bisa dicustom 1..60) — berhenti
  * sendiri walau masih ditonton (aturan Pak 20:15 WIB). Menutup halaman
  * ini juga menghentikan sesi.
+ *
+ * v1.1.0 (29 Nov 2026, perintah Pak):
+ * - screen == 0 = LAYAR FISIK (CCTV): ambil GET :8789/screenshot
+ *   (JPEG 720x1640) tiap 1,5 detik. Layar fisik TIDAK punya
+ *   /stream/start|stop|status — jadi tidak ada sesi stream di server,
+ *   hanya polling screenshot + auto-stop lokal sesudah batas menit.
+ * - Resolusi 4x: semua gambar di-upscale 4x (ApiClient.upscale4x)
+ *   sebelum ditampilkan — virtual 480x854 -> 1920x3416.
  */
 class DetailActivity : Activity() {
 
@@ -34,6 +44,7 @@ class DetailActivity : Activity() {
     }
 
     private var screen = 1
+    private val isPhysical: Boolean get() = screen == ApiClient.PHYSICAL_SCREEN
     private lateinit var tvTitle: TextView
     private lateinit var btnStatus: Button
     private lateinit var etMinutes: EditText
@@ -44,6 +55,19 @@ class DetailActivity : Activity() {
     private var reader: MjpegReader? = null
     private var watching = false
     private var currentMinutes = DEFAULT_MINUTES
+
+    /** Polling screenshot layar fisik (hanya bila screen == 0). */
+    private var physicalPolling = false
+    private val physicalRunnable = object : Runnable {
+        override fun run() {
+            if (!physicalPolling) return
+            pollPhysicalOnce()
+            handler.postDelayed(this, 1500)
+        }
+    }
+    private val autoStopRunnable = Runnable {
+        if (watching) stopWatching()
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private val statusRunnable = object : Runnable {
@@ -66,7 +90,7 @@ class DetailActivity : Activity() {
             )
         }
         tvTitle = TextView(this).apply {
-            text = "Layar virtual $screen"
+            text = if (isPhysical) "Layar fisik" else "Layar virtual $screen"
             textSize = 24f
         }
         val statusRow = LinearLayout(this).apply {
@@ -143,7 +167,11 @@ class DetailActivity : Activity() {
             )
         }
         val tvHint = TextView(this).apply {
-            text = "Tampilan layar (screen sharing) — hanya lihat, tidak bisa disentuh."
+            text = if (isPhysical) {
+                "Layar fisik (CCTV) — hanya lihat, tidak bisa disentuh. Resolusi 4x."
+            } else {
+                "Tampilan layar (screen sharing) — hanya lihat, tidak bisa disentuh. Resolusi 4x."
+            }
         }
 
         root.addView(tvTitle)
@@ -170,10 +198,39 @@ class DetailActivity : Activity() {
         stopWatching()
     }
 
-    /** Mulai sesi menonton (durasi menit) + aliran MJPEG. */
+    /** Satu kali ambil screenshot layar fisik (:8789/screenshot), tampilkan 4x. */
+    private fun pollPhysicalOnce() {
+        if (!physicalPolling) return
+        thread(isDaemon = true) {
+            val ip = ApiClient.serverIp(this)
+            val bytes = ApiClient.getBytes(
+                "http://$ip:${ApiClient.CLIENT_PORT}/screenshot",
+            )
+            if (bytes == null || bytes.isEmpty()) return@thread
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@thread
+            val big = ApiClient.upscale4x(bmp)
+            if (big !== bmp) bmp.recycle()
+            runOnUiThread {
+                if (physicalPolling) ivScreen.setImageBitmap(big)
+            }
+        }
+    }
+
+    /** Mulai sesi menonton (durasi menit) + aliran MJPEG / polling fisik. */
     private fun startWatching(minutes: Int) {
         val mins = minutes.coerceIn(1, 60)
         currentMinutes = mins
+        // Layar fisik: tidak ada /stream di server — polling screenshot saja.
+        if (isPhysical) {
+            watching = true
+            physicalPolling = true
+            btnStatus.text = "Matikan"
+            btnCustom.text = "Matikan"
+            tvState.text = "Menonton layar fisik — sisa ~$mins mnt (resolusi 4x)"
+            handler.post(physicalRunnable)
+            handler.postDelayed(autoStopRunnable, mins * 60_000L)
+            return
+        }
         tvState.text = "Memulai sesi ($mins mnt)…"
         thread(isDaemon = true) {
             val ip = ApiClient.serverIp(this)
@@ -195,7 +252,7 @@ class DetailActivity : Activity() {
                 watching = true
                 btnStatus.text = "Matikan"
                 btnCustom.text = "Matikan"
-                tvState.text = "Menonton — sisa ~$mins mnt"
+                tvState.text = "Menonton — sisa ~$mins mnt (resolusi 4x)"
                 val r = MjpegReader("http://$ip:$port/stream")
                 r.onFrame = { bmp: Bitmap -> ivScreen.setImageBitmap(bmp) }
                 r.onEnd = {
@@ -213,13 +270,20 @@ class DetailActivity : Activity() {
         }
     }
 
-    /** Hentikan aliran + akhiri sesi di server. */
+    /** Hentikan aliran / polling + akhiri sesi di server (bila virtual). */
     private fun stopWatching() {
         if (!watching && reader == null) return
         watching = false
         btnStatus.text = "Hidupkan"
         btnCustom.text = "Hidupkan"
         tvState.text = "Tidak menonton"
+        // Layar fisik: hentikan polling + auto-stop lokal saja.
+        if (isPhysical) {
+            physicalPolling = false
+            handler.removeCallbacks(physicalRunnable)
+            handler.removeCallbacks(autoStopRunnable)
+            return
+        }
         reader?.stop()
         reader = null
         thread(isDaemon = true) {
@@ -230,9 +294,9 @@ class DetailActivity : Activity() {
         }
     }
 
-    /** Perbarui sisa waktu sesi (tiap 5 dtk, selama menonton). */
+    /** Perbarui sisa waktu sesi (tiap 5 dtk, selama menonton). Fisik: tidak ada status stream. */
     private fun refreshStreamStatus() {
-        if (!watching) return
+        if (!watching || isPhysical) return
         thread(isDaemon = true) {
             val ip = ApiClient.serverIp(this)
             val st = ApiClient.getJson(
@@ -242,7 +306,7 @@ class DetailActivity : Activity() {
                 if (st == null) return@runOnUiThread
                 if (st.optBoolean("streaming")) {
                     val rem = st.optInt("remainingSeconds")
-                    tvState.text = "Menonton — sisa ${rem / 60} mnt ${rem % 60} dtk"
+                    tvState.text = "Menonton — sisa ${rem / 60} mnt ${rem % 60} dtk (resolusi 4x)"
                 } else if (watching) {
                     watching = false
                     btnStatus.text = "Hidupkan"

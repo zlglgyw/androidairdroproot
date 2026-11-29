@@ -25,6 +25,9 @@ import java.net.URL
  * Stream berakhir (onEnd) bila: sesi kedaluwarsa (server menutup
  * koneksi sesudah batas menit), sharing dimatikan, atau klien putus.
  * HANYA LIHAT — reader ini tidak pernah mengirim sentuhan/klik.
+ *
+ * v1.1.0: tiap frame di-upscale 4x (ApiClient.upscale4x) sebelum
+ * dikirim ke UI — virtual 480x854 -> 1920x3416.
  */
 class MjpegReader(private val url: String) {
 
@@ -91,7 +94,10 @@ class MjpegReader(private val url: String) {
                     if (read != length) break
                     val bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
                     if (bmp != null) {
-                        mainHandler.post { onFrame?.invoke(bmp) }
+                        // Resolusi 4x (v1.1.0).
+                        val big = ApiClient.upscale4x(bmp)
+                        if (big !== bmp) bmp.recycle()
+                        mainHandler.post { onFrame?.invoke(big) }
                     }
                 }
             } catch (e: Exception) {

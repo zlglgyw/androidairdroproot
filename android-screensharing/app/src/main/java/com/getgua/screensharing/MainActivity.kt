@@ -20,9 +20,13 @@ import kotlin.concurrent.thread
  * - Lihat layar 1–8: tombol (bisa diklik) + status on/off (TIDAK bisa
  *   diklik — status dikirim dari Getgua virtual).
  * - Lihat semua layar — grid 8 layar sekaligus.
+ * - Lihat layar fisik — CCTV layar fisik HP kerja via :8789/screenshot
+ *   (v1.1.0, Pak 29 Nov 2026).
  *
  * Status layar dibaca dari Getgua virtual (:8789 /virt/power) tiap 3 dtk.
+ * Status layar fisik dibaca dari :8789 /health (screen_on).
  * HANYA LIHAT — aplikasi ini tidak pernah mengirim sentuhan/klik ke layar.
+ * Resolusi tampilan 4x (v1.1.0).
  */
 class MainActivity : Activity() {
 
@@ -30,6 +34,8 @@ class MainActivity : Activity() {
     private lateinit var tvServerSharing: TextView
     private lateinit var etIp: EditText
     private lateinit var llScreens: LinearLayout
+    private lateinit var tvPhysicalStatus: TextView
+    private lateinit var btnPhysical: Button
 
     /** Satu baris per layar: tombol "Lihat layar N" + status (read-only). */
     private data class ScreenRow(val btnView: Button, val tvStatus: TextView)
@@ -167,12 +173,51 @@ class MainActivity : Activity() {
             }
         }
 
+        // v1.1.0 — LIHAT LAYAR FISIK (CCTV, via :8789/screenshot).
+        val physicalRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        btnPhysical = Button(this).apply {
+            text = "Lihat layar fisik"
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+            )
+            setOnClickListener {
+                if (!viewerOn) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Screen sharing mati — nyalakan dulu",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    return@setOnClickListener
+                }
+                startActivity(
+                    Intent(this@MainActivity, DetailActivity::class.java)
+                        .putExtra(DetailActivity.EXTRA_SCREEN, ApiClient.PHYSICAL_SCREEN),
+                )
+            }
+        }
+        tvPhysicalStatus = TextView(this).apply {
+            text = "status: …"
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        physicalRow.addView(btnPhysical)
+        physicalRow.addView(tvPhysicalStatus)
+
         root.addView(tvTitle)
         root.addView(swSharing)
         root.addView(tvServerSharing)
         root.addView(ipRow)
         root.addView(llScreens)
         root.addView(btnAll)
+        root.addView(physicalRow)
         setContentView(root)
     }
 
@@ -189,9 +234,10 @@ class MainActivity : Activity() {
 
     private fun updateRowsEnabled() {
         for (row in rows) row.btnView.isEnabled = viewerOn
+        btnPhysical.isEnabled = viewerOn
     }
 
-    /** Baca status 8 layar + sharing dari Getgua virtual (thread latar). */
+    /** Baca status 8 layar + sharing + layar fisik dari Getgua virtual (thread latar). */
     private fun refreshStatus() {
         thread(isDaemon = true) {
             val ip = ApiClient.serverIp(this)
@@ -200,6 +246,9 @@ class MainActivity : Activity() {
             )
             val sharing = ApiClient.getJson(
                 "http://$ip:${ApiClient.CLIENT_PORT}/sharing",
+            )
+            val health = ApiClient.getJson(
+                "http://$ip:${ApiClient.CLIENT_PORT}/health",
             )
             runOnUiThread {
                 tvServerSharing.text = "Sharing di Getgua virtual: " +
@@ -226,6 +275,15 @@ class MainActivity : Activity() {
                         false -> "off"
                         null -> "?"
                     }
+                }
+                // Layar fisik: screen_on dari /health (:8789).
+                val physicalOn: Boolean? = health?.let {
+                    if (it.has("screen_on")) it.optBoolean("screen_on") else null
+                }
+                tvPhysicalStatus.text = "status: " + when (physicalOn) {
+                    true -> "on"
+                    false -> "off"
+                    null -> "?"
                 }
             }
         }
