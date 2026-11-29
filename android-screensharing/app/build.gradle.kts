@@ -4,10 +4,11 @@ plugins {
 }
 
 android {
-    // screen sharing v1.1.0 (29 Nov 2026): penonton layar virtual
+    // screen sharing v1.1.1 (29 Nov 2026): penonton layar virtual
     // Getgua virtual (com.getgua.layarvirtual) di HP lain.
     // + LIHAT LAYAR FISIK (CCTV via :8789/screenshot)
-    // + resolusi tampilan 4x (upscale bilinear).
+    // + resolusi tampilan 4x (upscale bilinear)
+    // + gambar Detail mengisi semua sisa layar (bukan fixed 640).
     // TANPA token — hanya terjangkau dari tailnet privat (Tailscale).
     namespace = "com.getgua.screensharing"
     compileSdk = 34
@@ -16,8 +17,8 @@ android {
         applicationId = "com.getgua.screensharing"
         minSdk = 30
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.1.1"
     }
 
     buildTypes {

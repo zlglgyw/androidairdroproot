@@ -35,6 +35,7 @@ import kotlin.concurrent.thread
  *   hanya polling screenshot + auto-stop lokal sesudah batas menit.
  * - Resolusi 4x: semua gambar di-upscale 4x (ApiClient.upscale4x)
  *   sebelum ditampilkan — virtual 480x854 -> 1920x3416.
+ * v1.1.1: gambar mengisi semua sisa layar (weight 1, bukan fixed 640).
  */
 class DetailActivity : Activity() {
 
@@ -158,12 +159,19 @@ class DetailActivity : Activity() {
         tvState = TextView(this).apply {
             text = "Tidak menonton"
         }
+        // v1.1.1 (Pak 29 Nov 2026 22:39 WIB): gambar mengisi SEMUA sisa
+        // layar — dulu tingginya fixed 640, jadi gambar tampil kecil
+        // di tengah dengan ruang kosong besar di bawahnya. Sekarang
+        // tinggi 0 + weight 1: ImageView meregang sampai ke bawah,
+        // gambar (FIT_CENTER, rasio asli dipertahankan) jadi sebesar
+        // mungkin di area itu.
         ivScreen = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             adjustViewBounds = true
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                640,
+                0,
+                1f,
             )
         }
         val tvHint = TextView(this).apply {
